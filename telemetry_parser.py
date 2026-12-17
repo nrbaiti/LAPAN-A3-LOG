@@ -53,6 +53,36 @@ def read_csv_upload(contents: bytes) -> pd.DataFrame:
     return pd.read_csv(BytesIO(contents))
 
 
+def exclude_future_telemetry(
+    frame: pd.DataFrame,
+    as_of: pd.Timestamp | None = None,
+) -> tuple[pd.DataFrame, int]:
+    current_day = (
+        pd.Timestamp.now().normalize()
+        if as_of is None
+        else pd.Timestamp(as_of).normalize()
+    )
+    future_rows = pd.Series(False, index=frame.index)
+
+    for column in ("timestamp_log", "pass_start_time"):
+        if column in frame.columns:
+            timestamps = pd.to_datetime(
+                frame[column], format="mixed", errors="coerce"
+            )
+            future_rows |= timestamps.dt.normalize().gt(current_day)
+
+    if "pcu_system_time" in frame.columns and "telemetry_type" in frame.columns:
+        pcu_times = pd.to_datetime(
+            frame["pcu_system_time"].astype("string").str.slice(0, 19),
+            format="%Y-%m-%d %H:%M:%S",
+            errors="coerce",
+        )
+        is_pcu = frame["telemetry_type"].astype(str).eq("PCU")
+        future_rows |= is_pcu & pcu_times.dt.normalize().gt(current_day)
+
+    return frame.loc[~future_rows].copy(), int(future_rows.sum())
+
+
 def summarize_csv(frame: pd.DataFrame) -> CsvSummary:
     missing_required = tuple(
         column for column in CSV_REQUIRED_COLUMNS if column not in frame.columns

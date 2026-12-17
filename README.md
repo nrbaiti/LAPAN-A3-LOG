@@ -12,8 +12,9 @@ terhubung ke proyek LAPAN-A2.
   diparse dari field/tabel berlabel. Berkas TXT berisi frame Tele/Byte mentah,
   PCDHS, dan workbook tidak didekode tanpa format paket/ICD. Folder `Data Flash`
   dan `Scheduler_LAPAN-A3` dikecualikan sepenuhnya karena berisi mission plan,
-  bukan telemetri yang diterima satelit. File salinan dengan isi byte-identik
-  dilewati.
+  bukan telemetri yang diterima satelit. Baris dengan waktu log, waktu pass,
+  atau waktu sistem PCU setelah tanggal hari ini juga dikecualikan; tanggal
+  sumber tidak diubah. File salinan dengan isi byte-identik dilewati.
 - Hasil lokal ditulis ke `parsed_output/all_passes_telemetry.csv` dan diabaikan
   Git. Dashboard otomatis membaca hasil lokal tersebut; unggahan CSV dapat
   menggantikannya. Repository/deploy publik tidak membawa CSV hasil parser.

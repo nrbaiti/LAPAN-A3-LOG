@@ -96,6 +96,13 @@ if csv_contents is not None:
             )
         else:
             data = prepare_dashboard_data(raw_data)
+            excluded_future_rows = len(raw_data) - len(data)
+            if excluded_future_rows:
+                today = pd.Timestamp.now().date().isoformat()
+                st.warning(
+                    f"{excluded_future_rows:,} baris dengan tanggal setelah "
+                    f"{today} dikecualikan dari analisis."
+                )
             if csv_summary.invalid_timestamps:
                 st.warning(
                     f"{csv_summary.invalid_timestamps:,} baris memiliki timestamp "
@@ -117,8 +124,8 @@ if data is not None and csv_summary is not None and csv_source_name is not None:
         key="dashboard_page",
     )
     st.caption(
-        f"File: {csv_source_name} · {csv_summary.row_count:,} baris · "
-        f"{csv_summary.column_count:,} kolom"
+        f"File: {csv_source_name} · {len(data):,} dari {csv_summary.row_count:,} "
+        f"baris digunakan · {csv_summary.column_count:,} kolom"
     )
     if selected_page == "Analisis per pass":
         render_pass_analysis(data)

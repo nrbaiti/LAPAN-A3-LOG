@@ -5,7 +5,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from telemetry_parser import CsvSummary
+from telemetry_parser import CsvSummary, exclude_future_telemetry
 
 
 ALL_PASSES = "Semua pass"
@@ -55,7 +55,7 @@ def display_name(column: str) -> str:
 
 
 def prepare_dashboard_data(data: pd.DataFrame) -> pd.DataFrame:
-    working = data.copy()
+    working, _ = exclude_future_telemetry(data)
     working["timestamp_log"] = pd.to_datetime(
         working["timestamp_log"], format="mixed", errors="coerce"
     )

@@ -137,6 +137,7 @@ I_Sol. 0 : 321.23 mA
 
             self.assertEqual(summary.source_files, 1)
             self.assertEqual(summary.skipped_duplicate_files, 1)
+            self.assertEqual(summary.skipped_future_rows, 0)
             self.assertEqual(summary.sample_rows, 1)
             self.assertEqual(summary.telemetry_counts, {"PCU": 1})
             saved = pd.read_csv(output_path)

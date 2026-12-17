@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from telemetry_parser import exclude_future_telemetry
+
 
 PASS_FILE_RE = re.compile(
     r"^(?P<datetime>\d{8}_\d{6})(?P<source>log|ltt|event)_"
@@ -58,6 +60,7 @@ LTT_COORDINATE_COLUMNS = {
 class BuildSummary:
     source_files: int
     skipped_duplicate_files: int
+    skipped_future_rows: int
     sample_rows: int
     telemetry_counts: dict[str, int]
     output_path: Path
@@ -450,6 +453,7 @@ def build_all_passes(
     rows: list[dict[str, object]] = []
     parsed_file_count = 0
     skipped_duplicate_files = 0
+    skipped_future_rows = 0
     for path in sorted(root.rglob("*.txt")):
         relative_parts = path.relative_to(root).parts
         if any(
@@ -477,6 +481,7 @@ def build_all_passes(
         frame["pass_start_time"] = pd.to_datetime(
             frame["pass_start_time"], format="mixed", errors="coerce"
         )
+        frame, skipped_future_rows = exclude_future_telemetry(frame)
         frame = frame.sort_values(
             ["ground_station", "pass_start_time", "pass_id", "timestamp_log"],
             na_position="last",
@@ -499,6 +504,7 @@ def build_all_passes(
     return BuildSummary(
         source_files=parsed_file_count,
         skipped_duplicate_files=skipped_duplicate_files,
+        skipped_future_rows=skipped_future_rows,
         sample_rows=len(frame),
         telemetry_counts=telemetry_counts,
         output_path=output,

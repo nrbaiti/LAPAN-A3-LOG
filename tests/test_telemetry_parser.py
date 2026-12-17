@@ -8,6 +8,7 @@ import pandas as pd
 
 from telemetry_parser import (
     PUBLIC_EVENT_COLUMNS,
+    exclude_future_telemetry,
     inspect_xlsx,
     parse_text_events,
     read_csv_upload,
@@ -18,6 +19,39 @@ from telemetry_dashboard import build_weekly_summary, numeric_columns, prepare_d
 
 
 class TelemetryParserTests(unittest.TestCase):
+    def test_exclude_future_telemetry_drops_future_log_pass_and_pcu_times(self) -> None:
+        source = pd.DataFrame(
+            {
+                "timestamp_log": [
+                    "2026-12-17 08:00:00",
+                    "2028-01-01 08:00:00",
+                    "2026-12-17 08:00:00",
+                    "2026-12-17 08:00:00",
+                ],
+                "pass_start_time": [
+                    "2026-12-17 07:55:00",
+                    "2026-01-01 07:55:00",
+                    "2028-01-01 07:55:00",
+                    "2026-12-17 07:55:00",
+                ],
+                "pcu_system_time": [
+                    None,
+                    None,
+                    None,
+                    "2028-01-01 08:00:00 (device clock)",
+                ],
+                "telemetry_type": ["ACS", "ACS", "ACS", "PCU"],
+            }
+        )
+
+        filtered, skipped = exclude_future_telemetry(
+            source, as_of=pd.Timestamp("2026-12-17")
+        )
+
+        self.assertEqual(skipped, 3)
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered.iloc[0]["telemetry_type"], "ACS")
+
     def test_parse_text_events_redacts_message_by_default(self) -> None:
         contents = (
             b"2026/01/05 08:13:44 : Location 119.650;-3.977\n"
@@ -114,6 +148,34 @@ class TelemetryParserTests(unittest.TestCase):
 
 
 class TelemetryDashboardTests(unittest.TestCase):
+    def test_prepare_data_excludes_future_timestamps(self) -> None:
+        today = pd.Timestamp.now().normalize()
+        source = pd.DataFrame(
+            {
+                "timestamp_log": [
+                    today - pd.Timedelta(days=1),
+                    today + pd.Timedelta(days=2),
+                    today - pd.Timedelta(days=1),
+                ],
+                "pass_start_time": [
+                    today - pd.Timedelta(days=1),
+                    today - pd.Timedelta(days=1),
+                    today - pd.Timedelta(days=1),
+                ],
+                "pcu_system_time": [
+                    None,
+                    None,
+                    (today + pd.Timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"),
+                ],
+                "telemetry_type": ["ACS", "ACS", "PCU"],
+                "pass_id": ["p1", "p2", "p3"],
+            }
+        )
+
+        prepared = prepare_dashboard_data(source)
+
+        self.assertEqual(prepared["pass_id"].tolist(), ["p1"])
+
     def test_prepare_data_uses_pcu_system_time_only_for_pcu(self) -> None:
         source = pd.DataFrame(
             {

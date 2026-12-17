@@ -33,6 +33,7 @@ def main() -> None:
     print(f"CSV output: {summary.output_path}")
     print(f"Files with decoded samples: {summary.source_files:,}")
     print(f"Exact duplicate files skipped: {summary.skipped_duplicate_files:,}")
+    print(f"Future-dated telemetry rows skipped: {summary.skipped_future_rows:,}")
     print(f"Telemetry rows: {summary.sample_rows:,}")
     for telemetry_type, count in sorted(summary.telemetry_counts.items()):
         print(f"  {telemetry_type}: {count:,}")
