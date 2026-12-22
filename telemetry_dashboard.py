@@ -36,6 +36,27 @@ DISPLAY_NAMES = {
     "temp_z_plus_c": "Temperatur Z+ [°C]",
     "temp_z_minus_c": "Temperatur Z- [°C]",
     "temp_mid_c": "Temperatur tengah [°C]",
+    "u_umpb_v": "Tegangan UMPB [V]",
+    "i_umpb_ma": "Arus UMPB [mA]",
+    "p_sol_total_w": "Daya total panel surya [W]",
+    "p_sol_0_w": "Daya panel surya 0 [W]",
+    "p_sol_1_w": "Daya panel surya 1 [W]",
+    "p_sol_2_w": "Daya panel surya 2 [W]",
+    "i_sol_0_ma": "Arus panel surya 0 [mA]",
+    "i_sol_1_ma": "Arus panel surya 1 [mA]",
+    "i_sol_2_ma": "Arus panel surya 2 [mA]",
+    "batt_1_v": "Tegangan baterai 1 [V]",
+    "batt_2_v": "Tegangan baterai 2 [V]",
+    "batt_3_v": "Tegangan baterai 3 [V]",
+    "batt_1_ma": "Arus baterai 1 [mA]",
+    "batt_2_ma": "Arus baterai 2 [mA]",
+    "batt_3_ma": "Arus baterai 3 [mA]",
+    "angular_momentum_raw": "Angular momentum (raw)",
+    "vas_sts_ra": "VAS/STS RA",
+    "vas_sts_de": "VAS/STS DE",
+    "vas_sts_az": "VAS/STS AZ",
+    "ltt_diff_ra": "LTT delta RA (raw)",
+    "ltt_diff_de": "LTT delta DE (raw)",
     "roll_deg": "Roll [°]",
     "pitch_deg": "Pitch [°]",
     "yaw_deg": "Yaw [°]",
@@ -48,6 +69,47 @@ DISPLAY_NAMES = {
     "pdop": "GPS PDOP",
     "num_tracked_sat": "GPS satelit terlacak",
 }
+DISPLAY_NAMES.update(
+    {
+        f"i_fuse_{index}_ma": f"Arus fuse {index} [mA]"
+        for index in range(8)
+    }
+)
+
+WEEKLY_REPORT_SERIES = (
+    ("POWER", "UMPB voltage", ("u_umpb_v",)),
+    ("POWER", "UMPB current", ("i_umpb_ma",)),
+    (
+        "POWER",
+        "Solar panel current",
+        ("i_sol_0_ma", "i_sol_1_ma", "i_sol_2_ma"),
+    ),
+    (
+        "POWER",
+        "Solar panel power",
+        ("p_sol_0_w", "p_sol_1_w", "p_sol_2_w", "p_sol_total_w"),
+    ),
+    ("POWER", "Battery voltage", ("batt_1_v", "batt_2_v", "batt_3_v")),
+    ("POWER", "Battery current", ("batt_1_ma", "batt_2_ma", "batt_3_ma")),
+    (
+        "POWER",
+        "Fuse current",
+        tuple(f"i_fuse_{index}_ma" for index in range(8)),
+    ),
+    ("ADCS", "Angular momentum", ("angular_momentum_raw",)),
+    (
+        "ADCS",
+        "Reaction wheel speed",
+        (
+            "wheel_x_speed_rpm",
+            "wheel_y_speed_rpm",
+            "wheel_z_speed_rpm",
+            "wheel_hcp_speed_rpm",
+        ),
+    ),
+    ("ADCS", "VAS/STS coordinates", ("vas_sts_ra", "vas_sts_de", "vas_sts_az")),
+    ("ADCS", "LTT labeled angular deltas", ("ltt_diff_ra", "ltt_diff_de")),
+)
 
 
 def display_name(column: str) -> str:
@@ -488,6 +550,17 @@ def build_weekly_summary(frame: pd.DataFrame, metric: str) -> pd.DataFrame:
         .reset_index()
         .sort_values("week_start")
     )
+    week_index = pd.date_range(
+        summary["week_start"].min(),
+        summary["week_start"].max(),
+        freq="7D",
+        name="week_start",
+    )
+    summary = summary.set_index("week_start").reindex(week_index)
+    summary.index.name = "week_start"
+    summary = summary.reset_index()
+    summary["sample_count"] = summary["sample_count"].fillna(0).astype(int)
+    summary["pass_count"] = summary["pass_count"].fillna(0).astype(int)
     summary["previous_week_samples"] = summary["sample_count"].shift(1, fill_value=0)
     summary["median_change"] = summary["median_value"].diff()
     previous_median = summary["median_value"].shift(1)
@@ -498,6 +571,213 @@ def build_weekly_summary(frame: pd.DataFrame, metric: str) -> pd.DataFrame:
     return summary
 
 
+def build_weekly_report_summary(
+    frame: pd.DataFrame,
+    metrics: tuple[str, ...],
+    week_start: pd.Timestamp,
+) -> pd.DataFrame:
+    current_start = pd.Timestamp(week_start).normalize()
+    previous_start = current_start - pd.Timedelta(days=7)
+    current_end = current_start + pd.Timedelta(days=7)
+    previous_data = frame[
+        frame["report_time"].ge(previous_start)
+        & frame["report_time"].lt(current_start)
+    ]
+    current_data = frame[
+        frame["report_time"].ge(current_start)
+        & frame["report_time"].lt(current_end)
+    ]
+    rows = []
+    for metric in metrics:
+        if metric not in frame.columns:
+            continue
+        previous_values = pd.to_numeric(
+            previous_data[metric], errors="coerce"
+        ).dropna()
+        current_values = pd.to_numeric(current_data[metric], errors="coerce").dropna()
+        if current_values.empty:
+            continue
+        previous_median = previous_values.median()
+        current_median = current_values.median()
+        change = (
+            current_median - previous_median
+            if not previous_values.empty
+            else float("nan")
+        )
+        change_percent = (
+            change / previous_median * 100
+            if not previous_values.empty and previous_median != 0
+            else float("nan")
+        )
+        rows.append(
+            {
+                "metric": metric,
+                "sample_count": len(current_values),
+                "previous_sample_count": len(previous_values),
+                "previous_median": previous_median,
+                "median_value": current_median,
+                "median_change": change,
+                "median_change_percent": change_percent,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _render_weekly_report(working: pd.DataFrame) -> None:
+    valid = working.dropna(subset=["report_time"])
+    if valid.empty:
+        st.info("Tidak ada timestamp valid untuk menyusun laporan mingguan.")
+        return
+
+    weeks = sorted(
+        pd.Timestamp(week)
+        for week in valid["report_time"].dt.to_period("W-SUN").dt.start_time.unique()
+    )
+    selected_week = st.selectbox(
+        "Minggu laporan (Senin–Minggu)",
+        weeks,
+        index=len(weeks) - 1,
+        format_func=lambda start: (
+            f"{start:%Y-%m-%d} – {(start + pd.Timedelta(days=6)):%Y-%m-%d}"
+        ),
+        key="weekly_report_week",
+    )
+    week_end = selected_week + pd.Timedelta(days=7)
+    report_data = valid[
+        valid["report_time"].ge(selected_week) & valid["report_time"].lt(week_end)
+    ].sort_values("report_time")
+    previous_start = selected_week - pd.Timedelta(days=7)
+    previous_data = valid[
+        valid["report_time"].ge(previous_start)
+        & valid["report_time"].lt(selected_week)
+    ]
+    st.markdown(
+        f"#### Laporan telemetri: {selected_week:%d/%m/%Y} – "
+        f"{(week_end - pd.Timedelta(days=1)):%d/%m/%Y}"
+    )
+    st.caption(
+        f"Data teramati pada {report_data['report_time'].min():%d/%m/%Y %H:%M}–"
+        f"{report_data['report_time'].max():%d/%m/%Y %H:%M}. "
+        "Periode yang belum memiliki data tetap ditampilkan sebagai minggu "
+        "parsial; semua waktu mengikuti timestamp laporan."
+    )
+    cards = st.columns(4)
+    cards[0].metric("Pass", f"{report_data['pass_id'].nunique():,}", border=True)
+    cards[1].metric("Sampel telemetry", f"{len(report_data):,}", border=True)
+    cards[2].metric(
+        "Jenis telemetry",
+        f"{report_data['telemetry_type'].nunique():,}",
+        border=True,
+    )
+    cards[3].metric(
+        "Sampel minggu sebelumnya",
+        f"{len(previous_data):,}",
+        border=True,
+    )
+
+    report_metrics = tuple(
+        metric
+        for _, _, metrics in WEEKLY_REPORT_SERIES
+        for metric in metrics
+        if metric in report_data.columns
+    )
+    summary = build_weekly_report_summary(valid, report_metrics, selected_week)
+    if summary.empty:
+        st.info("Tidak ada parameter bernilai numerik pada minggu yang dipilih.")
+    else:
+        st.markdown("##### Ringkasan perubahan median vs minggu sebelumnya")
+        display = summary.copy()
+        display["metric"] = display["metric"].map(display_name)
+        display = display.rename(
+            columns={
+                "metric": "Parameter",
+                "sample_count": "Sampel minggu ini",
+                "previous_sample_count": "Sampel minggu sebelumnya",
+                "previous_median": "Median minggu sebelumnya",
+                "median_value": "Median minggu ini",
+                "median_change": "Perubahan median",
+                "median_change_percent": "Perubahan median [%]",
+            }
+        )
+        st.dataframe(
+            display,
+            hide_index=True,
+            alt="Perbandingan median parameter telemetri dengan minggu sebelumnya",
+        )
+        st.download_button(
+            "Unduh ringkasan mingguan CSV",
+            data=display.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"lapan_a3_weekly_{selected_week:%Y%m%d}.csv",
+            mime="text/csv",
+            key="download_weekly_report",
+        )
+
+    active_section = None
+    for section, title, metrics in WEEKLY_REPORT_SERIES:
+        available = [
+            metric
+            for metric in metrics
+            if metric in report_data.columns
+            and pd.to_numeric(report_data[metric], errors="coerce").notna().any()
+        ]
+        if not available:
+            continue
+        if section != active_section:
+            st.markdown(f"#### {section}")
+            active_section = section
+        st.markdown(f"##### {title}")
+        chart = report_data[["report_time", *available]].copy()
+        for metric in available:
+            chart[metric] = pd.to_numeric(chart[metric], errors="coerce")
+        chart = chart.dropna(subset=["report_time"]).sort_values("report_time")
+        chart = chart.dropna(subset=available, how="all")
+        if len(chart) > 10_000:
+            chart = chart.iloc[:: (len(chart) // 10_000 + 1)]
+        chart = chart.rename(
+            columns={metric: display_name(metric) for metric in available}
+        )
+        st.line_chart(
+            chart,
+            x="report_time",
+            y=[display_name(metric) for metric in available],
+            alt=f"Tren {title} pada minggu terpilih",
+        )
+
+    if not report_data.empty:
+        station_usage = (
+            report_data.groupby("ground_station")
+            .agg(
+                Pass=("pass_id", "nunique"),
+                Sampel=("pass_id", "size"),
+            )
+            .reset_index()
+        )
+        if not station_usage.empty:
+            st.markdown("#### GS USAGE")
+            st.bar_chart(
+                station_usage,
+                x="ground_station",
+                y="Pass",
+                alt="Jumlah pass telemetri yang tercatat per ground station",
+            )
+            st.dataframe(
+                station_usage,
+                hide_index=True,
+                alt="Jumlah pass dan sampel telemetri per ground station",
+            )
+            st.caption(
+                "CSV all-passes tidak memuat hasil command sukses/gagal; "
+                "bagian ini menunjukkan pass dan sampel yang tercatat per "
+                "stasiun, bukan tingkat keberhasilan command."
+            )
+    st.caption(
+        "Perubahan adalah perbandingan statistik nilai yang tercatat, bukan "
+        "diagnosis kesehatan, alarm batas operasi, atau interpretasi attitude. "
+        "Makna parameter turunan memerlukan ICD dan batas engineering yang "
+        "disetujui."
+    )
+
+
 def render_weekly_analysis(data: pd.DataFrame) -> None:
     st.subheader("Analisis perubahan telemetri mingguan")
     st.caption(
@@ -505,6 +785,9 @@ def render_weekly_analysis(data: pd.DataFrame) -> None:
         "tercampur. Minggu dihitung Senin–Minggu."
     )
     working = _station_filter(data, "weekly_station")
+    _render_weekly_report(working)
+    st.divider()
+    st.markdown("#### Analisis parameter pilihan")
     weekly_types = [
         telemetry_type
         for telemetry_type, group in working.groupby("telemetry_type")

@@ -15,7 +15,12 @@ from telemetry_parser import (
     summarize_csv,
     summarize_binary,
 )
-from telemetry_dashboard import build_weekly_summary, numeric_columns, prepare_dashboard_data
+from telemetry_dashboard import (
+    build_weekly_report_summary,
+    build_weekly_summary,
+    numeric_columns,
+    prepare_dashboard_data,
+)
 
 
 class TelemetryParserTests(unittest.TestCase):
@@ -228,3 +233,47 @@ class TelemetryDashboardTests(unittest.TestCase):
         )
         self.assertEqual(summary["median_value"].tolist(), [3.0, 8.0])
         self.assertEqual(summary["median_change"].tolist()[1], 5.0)
+
+    def test_weekly_summary_does_not_compare_across_missing_calendar_weeks(self) -> None:
+        source = pd.DataFrame(
+            {
+                "report_time": pd.to_datetime(
+                    ["2026-01-05 08:00:00", "2026-01-19 08:00:00"]
+                ),
+                "pass_id": ["p1", "p2"],
+                "measurement": [2.0, 8.0],
+            }
+        )
+
+        summary = build_weekly_summary(source, "measurement")
+
+        self.assertEqual(summary["sample_count"].tolist(), [1, 0, 1])
+        self.assertEqual(summary["previous_week_samples"].tolist(), [0, 1, 0])
+        self.assertTrue(pd.isna(summary.loc[2, "median_change"]))
+
+    def test_weekly_report_compares_selected_week_with_adjacent_calendar_week(self) -> None:
+        source = pd.DataFrame(
+            {
+                "report_time": pd.to_datetime(
+                    [
+                        "2026-01-04 23:59:00",
+                        "2026-01-05 00:00:00",
+                        "2026-01-11 23:59:00",
+                        "2026-01-12 00:00:00",
+                    ]
+                ),
+                "measurement": [100.0, 2.0, 4.0, 200.0],
+            }
+        )
+
+        summary = build_weekly_report_summary(
+            source,
+            ("measurement",),
+            pd.Timestamp("2026-01-05"),
+        )
+
+        self.assertEqual(summary.loc[0, "sample_count"], 2)
+        self.assertEqual(summary.loc[0, "previous_sample_count"], 1)
+        self.assertEqual(summary.loc[0, "previous_median"], 100.0)
+        self.assertEqual(summary.loc[0, "median_value"], 3.0)
+        self.assertEqual(summary.loc[0, "median_change"], -97.0)
