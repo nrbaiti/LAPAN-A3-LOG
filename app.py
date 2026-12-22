@@ -45,7 +45,7 @@ st.warning(
 )
 
 uploaded_csv = st.sidebar.file_uploader(
-    "Unggah CSV telemetry (opsional)",
+    "Unggah CSV telemetry",
     type=["csv"],
     key="all_passes_upload",
 )
@@ -109,20 +109,21 @@ if csv_contents is not None:
                     "tidak valid dan tidak disertakan pada grafik berbasis waktu."
                 )
 
+st.sidebar.divider()
+selected_page = st.sidebar.segmented_control(
+    "Tampilan",
+    [
+        "Analisis per pass",
+        "Laporan harian",
+        "Analisis mingguan",
+        "Ikhtisar telemetri",
+        "Kualitas data",
+    ],
+    default="Analisis per pass",
+    key="dashboard_page",
+)
+
 if data is not None and csv_summary is not None and csv_source_name is not None:
-    st.sidebar.divider()
-    selected_page = st.sidebar.segmented_control(
-        "Tampilan",
-        [
-            "Analisis per pass",
-            "Laporan harian",
-            "Analisis mingguan",
-            "Ikhtisar telemetri",
-            "Kualitas data",
-        ],
-        default="Analisis per pass",
-        key="dashboard_page",
-    )
     st.caption(
         f"File: {csv_source_name} · {len(data):,} dari {csv_summary.row_count:,} "
         f"baris digunakan · {csv_summary.column_count:,} kolom"
@@ -137,11 +138,22 @@ if data is not None and csv_summary is not None and csv_source_name is not None:
         render_telemetry_overview(data)
     elif selected_page == "Kualitas data":
         render_data_quality(data, csv_summary)
+elif csv_contents is None:
+    st.info(
+        "Belum ada CSV all-passes yang tersedia. Pilih “Analisis mingguan” "
+        "di sidebar dan unggah CSV telemetry yang memiliki kolom "
+        "`timestamp_log`, `telemetry_type`, dan `pass_id` untuk membuat "
+        "laporan. CSV lokal tidak ikut ter-deploy ke Streamlit Cloud."
+    )
+elif csv_summary is not None and csv_summary.missing_required_columns:
+    st.info(
+        f"Tampilan “{selected_page}” memerlukan CSV all-passes dengan kolom "
+        "`timestamp_log`, `telemetry_type`, dan `pass_id`."
+    )
 else:
     st.info(
-        "Belum ada `all_passes_telemetry.csv` lokal. Jalankan "
-        "`python build_all_passes.py` dari folder proyek, atau unggah CSV "
-        "all-passes untuk membuka dashboard."
+        f"Tampilan “{selected_page}” belum dapat dibuat. Unggah CSV "
+        "all-passes yang valid melalui sidebar."
     )
 
 if uploaded_raw_files:
