@@ -1,3 +1,5 @@
 openpyxl>=3.1
 pandas>=2.2
+numpy>=1.23
 streamlit>=1.57
+python-docx>=1.1

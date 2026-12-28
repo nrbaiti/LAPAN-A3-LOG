@@ -5,6 +5,12 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from a3_weekly_report import (
+    build_weekly_report_docx,
+    prepare_weekly_report,
+    report_filename,
+)
+
 from telemetry_parser import CsvSummary, exclude_future_telemetry
 
 
@@ -710,6 +716,16 @@ def _render_weekly_report(working: pd.DataFrame) -> None:
             file_name=f"lapan_a3_weekly_{selected_week:%Y%m%d}.csv",
             mime="text/csv",
             key="download_weekly_report",
+        )
+        a3_report = prepare_weekly_report(valid, selected_week)
+        st.download_button(
+            "Unduh laporan teknis mingguan Word",
+            data=build_weekly_report_docx(a3_report),
+            file_name=report_filename(selected_week),
+            mime=(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ),
+            key="download_weekly_report_docx",
         )
 
     active_section = None

@@ -21,6 +21,10 @@ from telemetry_dashboard import (
     numeric_columns,
     prepare_dashboard_data,
 )
+from a3_weekly_report import (
+    build_weekly_report_docx,
+    prepare_weekly_report,
+)
 
 
 class TelemetryParserTests(unittest.TestCase):
@@ -153,6 +157,44 @@ class TelemetryParserTests(unittest.TestCase):
 
 
 class TelemetryDashboardTests(unittest.TestCase):
+    def test_a3_weekly_docx_contains_payload_context_and_external_references(self) -> None:
+        source = pd.DataFrame(
+            {
+                "timestamp_log": [
+                    "2026-12-21 09:20:53",
+                    "2026-12-22 09:20:53",
+                ],
+                "telemetry_type": ["PCU", "ACS"],
+                "pass_id": ["p1", "p2"],
+                "ground_station": ["Rancabungur", "Rancabungur"],
+                "u_umpb_v": [15.97, None],
+                "i_umpb_ma": [2606.36, None],
+                "angular_momentum_raw": [None, 3555.0],
+            }
+        )
+        report = prepare_weekly_report(source, pd.Timestamp("2026-12-21"))
+        content = build_weekly_report_docx(report)
+
+        from zipfile import ZipFile
+        from xml.etree import ElementTree
+
+        with ZipFile(BytesIO(content)) as archive:
+            document_xml = ElementTree.fromstring(
+                archive.read("word/document.xml")
+            )
+        text = " ".join(
+            node.text or ""
+            for node in document_xml.iter()
+            if node.tag.endswith("}t")
+        )
+
+        self.assertIn("21/12/2026", text)
+        self.assertIn("parsial", text)
+        self.assertIn("Angular momentum raw", text)
+        self.assertIn("9780471429128", text)
+        self.assertIn("WDC for Geomagnetism Kyoto", text)
+        self.assertIn("tidak ada bukti", text)
+
     def test_prepare_data_excludes_future_timestamps(self) -> None:
         today = pd.Timestamp.now().normalize()
         source = pd.DataFrame(
