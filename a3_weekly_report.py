@@ -96,6 +96,13 @@ PAYLOAD_SECTION = {
     "LTT": "LTT",
 }
 
+NON_RATIO_COLUMNS = {
+    "angular_momentum_raw",
+    "batt_1_ma",
+    "batt_2_ma",
+    "batt_3_ma",
+}
+
 
 @dataclass(frozen=True)
 class A3WeeklyReport:
@@ -271,7 +278,9 @@ def prepare_weekly_report(
             percent = (
                 change / previous_median * 100
                 if change is not None
-                and previous_median not in (0, None)
+                and previous_median > 0
+                and current_median >= 0
+                and column not in NON_RATIO_COLUMNS
                 and not any(token in column for token in (
                     "_ra", "_de", "_az", "roll", "pitch", "yaw", "q", "temp_", "speed"
                 ))
@@ -453,6 +462,109 @@ def build_weekly_report_docx(report: A3WeeklyReport) -> bytes:
         "quaternion, sudut, suhu, kecepatan, dan nilai ARI/DE/AZ tidak diberi "
         "persentase otomatis."
     )
+    if (
+        report.current["pass_id"].nunique() < MIN_PASSES_FOR_BOOTSTRAP_CI
+        or report.previous["pass_id"].nunique() < MIN_PASSES_FOR_BOOTSTRAP_CI
+    ):
+        document.add_paragraph(
+            f"Minggu ini memiliki {report.current['pass_id'].nunique()} pass dan "
+            f"minggu sebelumnya {report.previous['pass_id'].nunique()} pass; "
+            "keduanya belum memenuhi minimum lima pass per minggu. Karena itu CI95 "
+            "tidak dihitung dan seluruh perubahan di bawah bersifat deskriptif."
+        )
+
+    document.add_heading("Cakupan per jenis telemetry", level=2)
+    current_counts = report.current.groupby("telemetry_type").agg(
+        Sampel=("pass_id", "size"),
+        Pass=("pass_id", "nunique"),
+    )
+    previous_counts = report.previous.groupby("telemetry_type").agg(
+        Sampel=("pass_id", "size"),
+        Pass=("pass_id", "nunique"),
+    )
+    coverage = document.add_table(rows=1, cols=5)
+    coverage.style = "Light Shading Accent 1"
+    for cell, label in zip(
+        coverage.rows[0].cells,
+        (
+            "Jenis telemetry",
+            "Sampel minggu ini",
+            "Pass minggu ini",
+            "Sampel minggu lalu",
+            "Pass minggu lalu",
+        ),
+    ):
+        cell.text = label
+    for telemetry_type in sorted(
+        set(current_counts.index) | set(previous_counts.index)
+    ):
+        current_type = (
+            current_counts.loc[telemetry_type]
+            if telemetry_type in current_counts.index
+            else None
+        )
+        previous_type = (
+            previous_counts.loc[telemetry_type]
+            if telemetry_type in previous_counts.index
+            else None
+        )
+        values = (
+            telemetry_type,
+            str(int(current_type["Sampel"])) if current_type is not None else "0",
+            str(int(current_type["Pass"])) if current_type is not None else "0",
+            str(int(previous_type["Sampel"])) if previous_type is not None else "0",
+            str(int(previous_type["Pass"])) if previous_type is not None else "0",
+        )
+        for cell, value in zip(coverage.add_row().cells, values):
+            cell.text = value
+
+    document.add_heading("Perubahan relatif terbesar per payload", level=2)
+    document.add_paragraph(
+        "Sorotan berikut hanya mengurutkan kanal yang memenuhi aturan persentase "
+        "dan memiliki sampel pada kedua minggu. Persentase tidak dihitung untuk "
+        "arus baterai bertanda, momentum raw, temperatur, kecepatan, quaternion, "
+        "atau koordinat/sudut. Gunakan tabel payload untuk delta absolut dan "
+        "rentang semua kanal, termasuk yang tidak diberi persentase."
+    )
+    relative_changes = report.metrics.loc[
+        report.metrics["N sampel"].gt(0)
+        & report.metrics["Perubahan [%]"].notna()
+    ]
+    if relative_changes.empty:
+        document.add_paragraph(
+            "Tidak ada perubahan persentase yang layak ditampilkan pada periode ini."
+        )
+    else:
+        for payload, payload_metrics in relative_changes.groupby("Payload", sort=True):
+            largest = payload_metrics.assign(
+                _magnitude=payload_metrics["Perubahan [%]"].abs()
+            ).nlargest(3, "_magnitude")
+            document.add_heading(str(payload), level=3)
+            for _, row in largest.iterrows():
+                direction = (
+                    "naik"
+                    if row["Perubahan [%]"] > 0
+                    else "turun"
+                    if row["Perubahan [%]"] < 0
+                    else "tetap"
+                )
+                ci_text = (
+                    f"CI95% delta [{_format_number(row['CI95 bawah'])}, "
+                    f"{_format_number(row['CI95 atas'])}]"
+                    if pd.notna(row["CI95 bawah"])
+                    and pd.notna(row["CI95 atas"])
+                    else "CI95% tidak dihitung karena jumlah pass kurang dari lima"
+                )
+                document.add_paragraph(
+                    f"{row['Parameter']} {direction} "
+                    f"{abs(row['Perubahan [%]']):.2f}%: median antar-pass "
+                    f"{_format_number(row['Median sebelumnya'])} menjadi "
+                    f"{_format_number(row['Median'])} "
+                    f"(delta {_format_number(row['Perubahan median'])}; "
+                    f"{row['Pass']}/{row['Pass sebelumnya']} pass; "
+                    f"{row['N sampel']} sampel minggu ini; {ci_text}).",
+                    style="List Bullet",
+                )
 
     document.add_heading("Kondisi luar angkasa dan matahari", level=1)
     for item in _external_context(start):
@@ -496,11 +608,11 @@ def build_weekly_report_docx(report: A3WeeklyReport) -> bytes:
                 "tetap terbatas oleh definisi decoder dan ICD."
             )
 
-        table = document.add_table(rows=1, cols=9)
+        table = document.add_table(rows=1, cols=10)
         table.style = "Light Shading Accent 1"
         headers = (
             "Parameter", "N", "Pass", "Median kini", "Median lalu",
-            "Delta", "CI95%", "P10-P90", "Min-max",
+            "Delta", "Perubahan [%]", "CI95%", "P10-P90", "Min-max",
         )
         for cell, header in zip(table.rows[0].cells, headers):
             cell.text = header
@@ -517,6 +629,11 @@ def build_weekly_report_docx(report: A3WeeklyReport) -> bytes:
                 _format_number(row["Median"]),
                 _format_number(row["Median sebelumnya"]),
                 _format_number(row["Perubahan median"]),
+                (
+                    f"{row['Perubahan [%]']:+.2f}%"
+                    if pd.notna(row["Perubahan [%]"])
+                    else "-"
+                ),
                 ci,
                 f"{_format_number(row['P10'])}-{_format_number(row['P90'])}",
                 f"{_format_number(row['Minimum'])}-{_format_number(row['Maksimum'])}",

@@ -191,9 +191,38 @@ class TelemetryDashboardTests(unittest.TestCase):
         self.assertIn("21/12/2026", text)
         self.assertIn("parsial", text)
         self.assertIn("Angular momentum raw", text)
+        self.assertIn("Cakupan per jenis telemetry", text)
+        self.assertIn("CI95 tidak dihitung", text)
         self.assertIn("9780471429128", text)
         self.assertIn("WDC for Geomagnetism Kyoto", text)
         self.assertIn("tidak ada bukti", text)
+
+    def test_weekly_report_does_not_percent_compare_signed_battery_current(self) -> None:
+        source = pd.DataFrame(
+            {
+                "timestamp_log": [
+                    "2026-12-14 08:00:00",
+                    "2026-12-15 08:00:00",
+                    "2026-12-21 08:00:00",
+                    "2026-12-22 08:00:00",
+                ],
+                "telemetry_type": ["PCU"] * 4,
+                "pass_id": ["prev-1", "prev-2", "current-1", "current-2"],
+                "batt_1_ma": [-2.0, -2.0, -4.0, -4.0],
+                "u_umpb_v": [10.0, 10.0, 20.0, 20.0],
+            }
+        )
+
+        report = prepare_weekly_report(source, pd.Timestamp("2026-12-21"))
+        battery_current = report.metrics.loc[
+            report.metrics["Kolom"] == "batt_1_ma"
+        ].iloc[0]
+        bus_voltage = report.metrics.loc[
+            report.metrics["Kolom"] == "u_umpb_v"
+        ].iloc[0]
+
+        self.assertTrue(pd.isna(battery_current["Perubahan [%]"]))
+        self.assertEqual(bus_voltage["Perubahan [%]"], 100.0)
 
     def test_prepare_data_excludes_future_timestamps(self) -> None:
         today = pd.Timestamp.now().normalize()
